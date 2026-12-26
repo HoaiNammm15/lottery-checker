@@ -5,7 +5,7 @@
 
 -- 1. Data Quality Completeness View: Verifies every (date, station) matches
 --    exact expected physical draw counts (18 for MN/MT, 27 for MB).
-CREATE VIEW IF NOT EXISTS vw_dq_station_completeness AS
+CREATE OR REPLACE VIEW vw_dq_station_completeness AS
 WITH expected_per_region AS (
     SELECT
         region,
@@ -39,7 +39,7 @@ JOIN expected_per_region e ON e.region = a.region;
 
 
 -- 2. Loto 00-99 Frequency & Deviation vs Uniform Distribution (E = N / 100)
-CREATE VIEW IF NOT EXISTS vw_loto_frequency_by_region AS
+CREATE OR REPLACE VIEW vw_loto_frequency_by_region AS
 WITH region_totals AS (
     SELECT
         region,
@@ -80,7 +80,7 @@ JOIN region_totals t ON t.region = c.region;
 
 -- 3. Gaps & Islands ("Lo Gan"): Consecutive station-draw appearances & waiting streaks
 --    Demonstrates DENSE_RANK + LAG Window Functions over station draw sequence.
-CREATE VIEW IF NOT EXISTS vw_station_loto_gaps AS
+CREATE OR REPLACE VIEW vw_station_loto_gaps AS
 WITH station_draw_sessions AS (
     SELECT
         station_code,
@@ -121,7 +121,7 @@ FROM loto_appearances;
 
 
 -- 4. Product Telemetry: Human Number Selection Bias vs 1.00% Uniform Baseline
-CREATE VIEW IF NOT EXISTS vw_user_search_bias AS
+CREATE OR REPLACE VIEW vw_user_search_bias AS
 WITH total_checks AS (
     SELECT COUNT(*) AS grand_total
     FROM fact_ticket_checks

@@ -311,7 +311,8 @@ class WarehouseDB:
             try:
                 import psycopg  # type: ignore
 
-                self.conn = psycopg.connect(self.database_url)
+                # prepare_threshold=None ensures full compatibility with Neon's PgBouncer pooler
+                self.conn = psycopg.connect(self.database_url, prepare_threshold=None)
                 self.pg_style = True
             except ImportError:
                 import psycopg2  # type: ignore
@@ -1035,21 +1036,25 @@ def migrate_local_sqlite_to_postgres(pg_url: str, sqlite_path: Path = DEFAULT_SQ
             """
         ).fetchall()
 
-        chunk_size = 4000
+        chunk_size = 1000
+        cur = pg_db.conn.cursor()
+        row_placeholder = "(" + ",".join(["%s"] * 11) + ")"
         for i in range(0, len(facts), chunk_size):
             chunk = facts[i : i + chunk_size]
-            pg_db.executemany(
-                """
+            values_sql = ",".join([row_placeholder] * len(chunk))
+            flat_params = [val for row in chunk for val in row]
+            cur.execute(
+                f"""
                 INSERT INTO fact_draw_results (
                     date_key, station_code, region, prize_code, draw_seq,
                     winning_number, last_2_digits, head_digit, tail_digit, digit_sum, ingested_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ) VALUES {values_sql}
                 ON CONFLICT (date_key, station_code, prize_code, draw_seq) DO UPDATE SET
                     winning_number = EXCLUDED.winning_number,
                     last_2_digits = EXCLUDED.last_2_digits,
                     ingested_at = EXCLUDED.ingested_at
                 """,
-                chunk,
+                flat_params,
             )
             pg_db.commit()
             print(f"  -> Uploaded {min(i + chunk_size, len(facts))}/{len(facts)} draw rows to Neon...")
