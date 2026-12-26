@@ -228,7 +228,7 @@ const RegionIconNorth = () => (
 
 /* ────────────────── Component ────────────────── */
 
-function LotteryChecker() {
+function LotteryChecker({ onOpenAnalytics }) {
   const [region, setRegion] = useState("nam");
   const [date, setDate] = useState(getDefaultDate());
   const [station, setStation] = useState("");
@@ -352,7 +352,7 @@ function LotteryChecker() {
     if (!canCheck) { setMessage("Vui lòng nhập số vé cần kiểm tra."); return; }
     setLoadingCheck(true); setMessage("");
     try {
-      const r = await fetch(`/api/check?${new URLSearchParams({ date, station, number: number.trim() })}`);
+      const r = await fetch(`/api/check?${new URLSearchParams({ date, station, number: number.trim(), quantity: String(quantityValue) })}`);
       const d = await readJsonSafe(r);
       if (!r.ok) throw new Error(d.detail || d.error || "Kiểm tra kết quả thất bại.");
       setResult(d);
@@ -424,10 +424,22 @@ function LotteryChecker() {
             ))}
           </div>
 
-          {/* Time badge */}
-          <div className="hidden items-center gap-2 rounded-xl bg-white/70 px-4 py-2.5 text-xs text-slate-500 backdrop-blur-sm card-shadow sm:flex">
-            <CalendarDays className="h-3.5 w-3.5 text-slate-400" />
-            <span>Thời gian hiện tại: <strong className="text-slate-700">{formatRealtime(now)}</strong></span>
+          {/* Time badge & Analytics Lab CTA */}
+          <div className="flex items-center gap-2.5">
+            {onOpenAnalytics && (
+              <button
+                type="button"
+                onClick={onOpenAnalytics}
+                className="inline-flex items-center gap-2 rounded-xl border border-teal-700/20 bg-gradient-to-r from-slate-900 via-slate-800 to-teal-900 px-4 py-2.5 text-xs font-bold text-white shadow-md transition hover:shadow-lg active:scale-[0.98]"
+              >
+                <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+                <span>DA / DE Analytics Lab</span>
+              </button>
+            )}
+            <div className="hidden items-center gap-2 rounded-xl bg-white/70 px-4 py-2.5 text-xs text-slate-500 backdrop-blur-sm card-shadow md:flex">
+              <CalendarDays className="h-3.5 w-3.5 text-slate-400" />
+              <span>Thời gian hiện tại: <strong className="text-slate-700">{formatRealtime(now)}</strong></span>
+            </div>
           </div>
         </nav>
 

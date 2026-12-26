@@ -1,0 +1,48 @@
+name: Daily Lottery ELT & Statistical Audit
+
+on:
+  schedule:
+    # Run automatically after each regional draw finishes (Vietnam UTC+7):
+    # 16:45 VN (09:45 UTC) - Miền Nam
+    # 17:45 VN (10:45 UTC) - Miền Trung
+    # 18:45 VN (11:45 UTC) - Miền Bắc & full daily statistical audit
+    - cron: "45 9,10,11 * * *"
+  workflow_dispatch:
+    inputs:
+      backfill_days:
+        description: "Number of days to backfill (default: 3 for daily incremental, e.g. 365 for 1-year backfill)"
+        required: false
+        default: "3"
+
+jobs:
+  run-elt-pipeline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: "pipeline/requirements.txt"
+
+      - name: Install ELT & SciPy dependencies
+        run: pip install -r pipeline/requirements.txt
+
+      - name: Run Parser & Data Quality Unit Assertions
+        run: python pipeline/etl.py --self-test
+
+      - name: Execute Idempotent ELT & SciPy Chi-Square Audit
+        env:
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+        run: |
+          DAYS="${{ github.event.inputs.backfill_days || '3' }}"
+          if [ "$DAYS" = "3" ]; then
+            python pipeline/etl.py --daily
+          else
+            python pipeline/etl.py --days "$DAYS"
+          fi

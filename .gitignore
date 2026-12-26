@@ -14,6 +14,7 @@ frontend/dist/
 *.sqlite-wal
 *.sqlite-shm
 backend/lottery.sqlite
+!backend/warehouse_seed.sqlite.gz
 
 # env
 .env

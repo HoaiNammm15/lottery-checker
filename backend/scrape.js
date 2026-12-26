@@ -2,112 +2,78 @@ const axios = require("axios");
 const cheerio = require("cheerio");
 const dayjs = require("dayjs");
 const utc = require("dayjs/plugin/utc");
+const {
+  STATION_REGIONS,
+  PRIZE_STRUCTURES,
+  resolveCanonicalStation,
+} = require("./metadata");
+
 dayjs.extend(utc);
 
 const BASE_URL = "https://xosodaiphat.com";
-
-const STATION_REGIONS = {
-  // Miền Nam
-  xsag: "nam", xsbaclieu: "nam", xsbentre: "nam", xsbinhduong: "nam",
-  xsbinhphuoc: "nam", xsbinhthuan: "nam", xscamau: "nam", xscantho: "nam",
-  xsdalat: "nam", xsdongnai: "nam", xsdongthap: "nam", xshaugiang: "nam",
-  xshcm: "nam", xskiengiang: "nam", xslongan: "nam", xssoctrang: "nam",
-  xstayninh: "nam", xstiengiang: "nam", xstravinh: "nam", xsvinhlong: "nam",
-  xsvungtau: "nam",
-  
-  // Miền Trung
-  xsquangbinh: "trung", xsquangtri: "trung", xshue: "trung", xsdanang: "trung",
-  xsquangnam: "trung", xsquangngai: "trung", xsbinhdinh: "trung", xsphuyen: "trung",
-  xskhanhhoa: "trung", xsninhthuan: "trung", xsdaklak: "trung", xsdaknong: "trung",
-  xsgialai: "trung", xskontum: "trung",
-  
-  // Miền Bắc
-  xsmb: "bac",
-  
-  // Short aliases
-  xsct: "nam", xsdn: "nam", xstg: "nam", xstn: "nam", xsst: "nam",
-  xsvl: "nam", xstv: "nam", xsla: "nam", xsbp: "nam", xsbl: "nam",
-  xsbtr: "nam", xsbd: "nam", xscm: "nam", xsdt: "nam", xshg: "nam",
-  xskg: "nam", xsdl: "nam", xsdlk: "trung", xsdno: "trung", xsgl: "trung",
-  xskt: "trung"
-};
-
-const STATION_NAMES = {
-  xsag: "An Giang",
-  xsbaclieu: "Bạc Liêu",
-  xsbentre: "Bến Tre",
-  xsbinhduong: "Bình Dương",
-  xsbinhphuoc: "Bình Phước",
-  xsbinhthuan: "Bình Thuận",
-  xscamau: "Cà Mau",
-  xscantho: "Cần Thơ",
-  xsdalat: "Đà Lạt",
-  xsdongnai: "Đồng Nai",
-  xsdongthap: "Đồng Tháp",
-  xshaugiang: "Hậu Giang",
-  xshcm: "TPHCM",
-  xskiengiang: "Kiên Giang",
-  xslongan: "Long An",
-  xssoctrang: "Sóc Trăng",
-  xstayninh: "Tây Ninh",
-  xstiengiang: "Tiền Giang",
-  xstravinh: "Trà Vinh",
-  xsvinhlong: "Vĩnh Long",
-  xsvungtau: "Vũng Tàu",
-
-  xsquangbinh: "Quảng Bình",
-  xsquangtri: "Quảng Trị",
-  xshue: "Huế",
-  xsdanang: "Đà Nẵng",
-  xsquangnam: "Quảng Nam",
-  xsquangngai: "Quảng Ngãi",
-  xsbinhdinh: "Bình Định",
-  xsphuyen: "Phú Yên",
-  xskhanhhoa: "Khánh Hòa",
-  xsninhthuan: "Ninh Thuận",
-  xsdaklak: "Đắk Lắk",
-  xsdaknong: "Đắk Nông",
-  xsgialai: "Gia Lai",
-  xskontum: "Kon Tum",
-
-  xsmb: "Miền Bắc",
-  
-  // Short aliases
-  xsct: "Cần Thơ", xsdn: "Đồng Nai", xstg: "Tiền Giang", xstn: "Tây Ninh",
-  xsst: "Sóc Trăng", xsvl: "Vĩnh Long", xstv: "Trà Vinh", xsla: "Long An",
-  xsbp: "Bình Phước", xsbl: "Bạc Liêu", xsbtr: "Bến Tre", xsbd: "Bình Dương",
-  xscm: "Cà Mau", xsdt: "Đồng Tháp", xshg: "Hậu Giang", xskg: "Kiên Giang",
-  xsdl: "Đà Lạt", xsdlk: "Đắk Lắk", xsdno: "Đắk Nông", xsgl: "Gia Lai",
-  xskt: "Kon Tum"
-};
-
-const PRIZE_ORDER = ["DB", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8", "KK"];
+const VALID_PHYSICAL_PRIZES = new Set(["DB", "G1", "G2", "G3", "G4", "G5", "G6", "G7", "G8"]);
 
 function normalizePrize(raw) {
   if (!raw) return "";
-  let cleaned = raw.toUpperCase().replace(/\s+/g, "").replace(/\./g, "");
-  
-  if (cleaned.includes("ĐB") || cleaned.includes("DB") || cleaned.includes("ĐẶCBIỆT") || cleaned.includes("DACBIET")) {
+  let cleaned = String(raw).toUpperCase().replace(/\s+/g, "").replace(/\./g, "");
+
+  // Reject XSMB special symbol code row ("Mã ĐB" / "Ký hiệu ĐB")
+  if (
+    cleaned.includes("MÃĐB") ||
+    cleaned.includes("MADB") ||
+    cleaned.includes("KÝHIỆU") ||
+    cleaned.includes("KYHIEU")
+  ) {
+    return "";
+  }
+
+  if (
+    cleaned === "ĐB" ||
+    cleaned === "DB" ||
+    cleaned === "GĐB" ||
+    cleaned === "GDB" ||
+    cleaned.includes("ĐẶCBIỆT") ||
+    cleaned.includes("DACBIET")
+  ) {
     return "DB";
   }
-  
+
   cleaned = cleaned.replace("GIẢI", "G").replace("GIAI", "G");
-  
-  if (cleaned.includes("KHUYENKHICH") || cleaned === "KK" || cleaned === "GK" || cleaned === "GKK") {
-    return "KK";
+  return VALID_PHYSICAL_PRIZES.has(cleaned) ? cleaned : "";
+}
+
+/**
+ * Extracts individual physical draw numbers from a prize cell WITHOUT Set deduplication.
+ * Preserves exact duplicate draws within the same prize tier (e.g., XSMB G7 Birthday Paradox).
+ */
+function extractCellNumbers($, cell, expectedDigits) {
+  const spans = $(cell).find("span");
+  const rawTokens = [];
+
+  if (spans.length > 0) {
+    spans.each((_, el) => {
+      const txt = $(el).text().trim();
+      if (txt) rawTokens.push(txt);
+    });
+  } else {
+    const txt = $(cell).text().trim();
+    if (txt) rawTokens.push(...txt.split(/\s+/));
   }
-  
-  return cleaned;
+
+  const numbers = [];
+  for (const token of rawTokens) {
+    const matches = token.match(/\d{2,6}/g);
+    if (!matches) continue;
+    for (const num of matches) {
+      if (!expectedDigits || num.length === expectedDigits) {
+        numbers.push(num);
+      }
+    }
+  }
+  return numbers;
 }
 
-function extractNumbers(text) {
-  if (!text) return [];
-  const matches = text.match(/\d{2,6}/g);
-  return matches ? [...new Set(matches)] : [];
-}
-
-function buildResultUrl(date, station) {
-  const region = STATION_REGIONS[station] || "nam";
+function buildRegionUrl(date, region) {
   const todayStr = dayjs().utcOffset(7).format("YYYY-MM-DD");
   const isToday = date === todayStr;
 
@@ -115,87 +81,133 @@ function buildResultUrl(date, station) {
     if (region === "nam") return `${BASE_URL}/xsmn-xo-so-mien-nam.html`;
     if (region === "trung") return `${BASE_URL}/xsmt-xo-so-mien-trung.html`;
     return `${BASE_URL}/xsmb-xo-so-mien-bac.html`;
-  } else {
-    const dateText = dayjs(date).format("DD-MM-YYYY");
-    if (region === "nam") return `${BASE_URL}/xsmn-${dateText}.html`;
-    if (region === "trung") return `${BASE_URL}/xsmt-${dateText}.html`;
-    return `${BASE_URL}/xsmb-${dateText}.html`;
   }
+
+  const dateText = dayjs(date).format("DD-MM-YYYY");
+  if (region === "nam") return `${BASE_URL}/xsmn-${dateText}.html`;
+  if (region === "trung") return `${BASE_URL}/xsmt-${dateText}.html`;
+  return `${BASE_URL}/xsmb-${dateText}.html`;
 }
 
-function parseFromTable($, targetStationName) {
-  const results = {};
-  
-  // Find the results table. For regional pages, it has table-xsmn or table-xsmt or table-xsmb.
-  // We select the first table on the page.
-  const mainTable = $("table").first();
-  if (mainTable.length === 0) {
-    return results;
-  }
-  
-  const rows = mainTable.find("tr");
-  if (rows.length === 0) {
-    return results;
-  }
-  
-  // Parse header row to find column index
-  const headerRow = $(rows[0]);
-  const headerCells = headerRow.find("th, td").toArray().map(cell => $(cell).text().trim().toLowerCase());
-  
-  let targetColIndex = -1;
-  
-  const normalize = (str) => {
-    return str.normalize("NFD")
-              .replace(/[\u0300-\u036f]/g, "")
-              .replace(/[đĐ]/g, "d")
-              .replace(/\s+/g, "")
-              .toLowerCase();
-  };
+function buildResultUrl(date, station) {
+  const canonical = resolveCanonicalStation(station);
+  const region = STATION_REGIONS[canonical] || "nam";
+  return buildRegionUrl(date, region);
+}
 
-  const normalizedTarget = normalize(targetStationName);
-  
-  for (let i = 1; i < headerCells.length; i++) {
-    const cellText = headerCells[i];
-    if (normalize(cellText).includes(normalizedTarget) || normalizedTarget.includes(normalize(cellText))) {
-      targetColIndex = i;
-      break;
-    }
+/**
+ * Parses ALL stations present in a regional table in a single pass (12x fewer HTTP requests).
+ * Returns { [canonicalStation]: { DB: [...], G1: [...], ... } }
+ */
+function parseRegionalTable($, region) {
+  const stationResults = {};
+  const mainTable = $("table").first();
+  if (mainTable.length === 0) return stationResults;
+
+  const rows = mainTable.find("tr");
+  if (rows.length === 0) return stationResults;
+
+  const expectedDigitsMap = {};
+  for (const tier of PRIZE_STRUCTURES[region] || []) {
+    if (tier.draws > 0) expectedDigitsMap[tier.code] = tier.digits;
   }
-  
-  if (targetColIndex === -1) {
-    if (headerCells.length === 2) {
-      targetColIndex = 1;
-    } else {
-      return results; // Station not found in header
+
+  if (region === "bac") {
+    const prizes = {};
+    rows.each((_, tr) => {
+      const cells = $(tr).find("th, td");
+      if (cells.length < 2) return;
+      const prizeCode = normalizePrize($(cells[0]).text());
+      if (!prizeCode) return;
+      const nums = extractCellNumbers($, cells[1], expectedDigitsMap[prizeCode]);
+      if (nums.length > 0) {
+        prizes[prizeCode] = nums;
+      }
+    });
+    if (Object.keys(prizes).length > 0) {
+      stationResults.xsmb = prizes;
     }
+    return stationResults;
   }
-  
-  // Parse prize rows
+
+  // Miền Nam / Miền Trung multi-column regional table
+  const headerCells = $(rows[0]).find("th, td");
+  const colToStation = {};
+
+  headerCells.each((idx, cell) => {
+    if (idx === 0) return;
+    const href = $(cell).find("a").attr("href") || "";
+    const slugMatch = href.match(/\/(xs[a-z0-9]+)-/i);
+    const labelText = $(cell).text().trim();
+    const resolved = slugMatch
+      ? resolveCanonicalStation(slugMatch[1])
+      : resolveCanonicalStation(labelText);
+    const finalCode = STATION_REGIONS[resolved] ? resolved : resolveCanonicalStation(labelText);
+    if (STATION_REGIONS[finalCode]) {
+      colToStation[idx] = finalCode;
+      stationResults[finalCode] = {};
+    }
+  });
+
   for (let r = 1; r < rows.length; r++) {
     const cells = $(rows[r]).find("th, td");
-    if (cells.length < headerCells.length) {
-      continue;
-    }
-    
-    const prizeText = normalizePrize($(cells[0]).text());
-    if (!PRIZE_ORDER.includes(prizeText)) {
-      continue;
-    }
-    
-    const cellValue = $(cells[targetColIndex]).text().trim();
-    const numbers = extractNumbers(cellValue);
-    if (numbers.length > 0) {
-      results[prizeText] = numbers;
+    if (cells.length < 2) continue;
+    const prizeCode = normalizePrize($(cells[0]).text());
+    if (!prizeCode) continue;
+
+    for (const [colIdxStr, stCode] of Object.entries(colToStation)) {
+      const colIdx = Number(colIdxStr);
+      if (colIdx >= cells.length) continue;
+      const nums = extractCellNumbers($, cells[colIdx], expectedDigitsMap[prizeCode]);
+      if (nums.length > 0) {
+        stationResults[stCode][prizeCode] = nums;
+      }
     }
   }
-  
-  return results;
+
+  // Prune empty station objects (e.g. before live draw begins)
+  for (const stCode of Object.keys(stationResults)) {
+    if (Object.keys(stationResults[stCode]).length === 0) {
+      delete stationResults[stCode];
+    }
+  }
+
+  return stationResults;
 }
 
-async function crawlLottery(date, station) {
-  const url = buildResultUrl(date, station);
-  const stationName = STATION_NAMES[station] || station;
+/**
+ * Validates extracted prizes for a single station against dim_prize_structure rules.
+ */
+function validateStationPrizes(region, prizesMap) {
+  const tiers = (PRIZE_STRUCTURES[region] || []).filter((t) => t.draws > 0);
+  const issues = [];
+  let totalDraws = 0;
+  let expectedTotal = 0;
 
+  for (const tier of tiers) {
+    expectedTotal += tier.draws;
+    const arr = prizesMap[tier.code] || [];
+    totalDraws += arr.length;
+    if (arr.length !== tier.draws) {
+      issues.push(`${tier.code}: expected ${tier.draws} draws, got ${arr.length}`);
+    }
+    for (const num of arr) {
+      if (String(num).length !== tier.digits) {
+        issues.push(`${tier.code}: invalid digit length '${num}' (expected ${tier.digits})`);
+      }
+    }
+  }
+
+  return {
+    isComplete: issues.length === 0 && totalDraws === expectedTotal,
+    totalDraws,
+    expectedTotal,
+    issues,
+  };
+}
+
+async function crawlRegion(date, region) {
+  const url = buildRegionUrl(date, region);
   let response;
   try {
     response = await axios.get(url, {
@@ -212,16 +224,31 @@ async function crawlLottery(date, station) {
 
   const $ = cheerio.load(response.data);
   $("script, style, noscript").remove();
-
-  const results = parseFromTable($, stationName);
+  const stationsMap = parseRegionalTable($, region);
 
   return {
     url,
-    results,
+    region,
+    stationsMap,
+  };
+}
+
+async function crawlLottery(date, station) {
+  const canonical = resolveCanonicalStation(station);
+  const region = STATION_REGIONS[canonical] || "nam";
+  const { url, stationsMap } = await crawlRegion(date, region);
+
+  return {
+    url,
+    results: stationsMap[canonical] || {},
+    allStationsOnPage: stationsMap,
   };
 }
 
 module.exports = {
+  crawlRegion,
   crawlLottery,
+  buildRegionUrl,
   buildResultUrl,
+  validateStationPrizes,
 };

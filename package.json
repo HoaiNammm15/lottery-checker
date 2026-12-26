@@ -9,7 +9,11 @@
     "build:frontend": "npm --prefix frontend install && npm --prefix frontend run build",
     "build:backend": "npm --prefix backend install",
     "build": "npm run build:frontend && npm run build:backend",
-    "start": "npm --prefix backend run start"
+    "start": "npm --prefix backend run start",
+    "etl:test": "python pipeline/etl.py --self-test",
+    "etl:daily": "python pipeline/etl.py --daily",
+    "etl:backfill": "python pipeline/etl.py --days 365",
+    "verify": "python pipeline/etl.py --self-test && node backend/verify_platform.js"
   },
   "devDependencies": {
     "concurrently": "^9.1.2"
