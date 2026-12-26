@@ -25,6 +25,24 @@ const {
 
 dayjs.extend(utc);
 
+// Auto-load root .env locally (zero extra dependency; Vercel injects env vars natively)
+(function loadDotEnv() {
+  if (process.env.DATABASE_URL) return;
+  const envPaths = [path.join(__dirname, "../.env"), path.join(__dirname, ".env")];
+  for (const p of envPaths) {
+    if (!fs.existsSync(p)) continue;
+    for (const line of fs.readFileSync(p, "utf8").split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed || trimmed.startsWith("#")) continue;
+      const eqIdx = trimmed.indexOf("=");
+      if (eqIdx === -1) continue;
+      const key = trimmed.slice(0, eqIdx).trim();
+      const val = trimmed.slice(eqIdx + 1).trim().replace(/^['"]|['"]$/g, "");
+      if (key && !process.env[key]) process.env[key] = val;
+    }
+  }
+})();
+
 const DATABASE_URL = process.env.DATABASE_URL || "";
 const IS_POSTGRES = /^postgres(ql)?:\/\//i.test(DATABASE_URL);
 const isVercel = !!process.env.VERCEL;

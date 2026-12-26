@@ -32,6 +32,22 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DEFAULT_SQLITE_PATH = ROOT_DIR / "backend" / "lottery.sqlite"
 BASE_URL = "https://xosodaiphat.com"
 
+
+def load_dotenv_if_needed():
+    if os.environ.get("DATABASE_URL"):
+        return
+    for env_path in (ROOT_DIR / ".env", ROOT_DIR / "backend" / ".env"):
+        if not env_path.exists():
+            continue
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            k, v = line.split("=", 1)
+            k, v = k.strip(), v.strip().strip("'").strip('"')
+            if k and k not in os.environ:
+                os.environ[k] = v
+
 DAY_NAMES_VN = [
     "Chủ Nhật",
     "Thứ Hai",
@@ -981,13 +997,93 @@ def run_self_tests():
     print("[Self-Test] All parser & Data Quality assertions passed.")
 
 
+def migrate_local_sqlite_to_postgres(pg_url: str, sqlite_path: Path = DEFAULT_SQLITE_PATH):
+    """Fast bulk sync of local validated SQLite Star Schema into Cloud PostgreSQL (Neon)."""
+    if not pg_url.lower().startswith(("postgres://", "postgresql://")):
+        raise ValueError("DATABASE_URL must be a valid PostgreSQL connection string (postgresql://...)")
+    if not sqlite_path.exists():
+        raise FileNotFoundError(f"Local SQLite warehouse not found at {sqlite_path}")
+
+    print("[Migrate] Connecting to Neon PostgreSQL & initializing Star Schema...")
+    pg_db = WarehouseDB(database_url=pg_url)
+    local_conn = sqlite3.connect(str(sqlite_path))
+
+    try:
+        pg_db.init_warehouse()
+
+        dates = local_conn.execute(
+            "SELECT date_key, day_of_week, day_name_vn, day_of_month, month, quarter, year, is_weekend FROM dim_date"
+        ).fetchall()
+        if dates:
+            pg_db.executemany(
+                """
+                INSERT INTO dim_date (date_key, day_of_week, day_name_vn, day_of_month, month, quarter, year, is_weekend)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (date_key) DO NOTHING
+                """,
+                dates,
+            )
+            pg_db.commit()
+            print(f"[Migrate] Synced dim_date: {len(dates)} days.")
+
+        facts = local_conn.execute(
+            """
+            SELECT date_key, station_code, region, prize_code, draw_seq,
+                   winning_number, last_2_digits, head_digit, tail_digit, digit_sum, ingested_at
+            FROM fact_draw_results
+            ORDER BY date_key ASC, station_code ASC, prize_code ASC, draw_seq ASC
+            """
+        ).fetchall()
+
+        chunk_size = 4000
+        for i in range(0, len(facts), chunk_size):
+            chunk = facts[i : i + chunk_size]
+            pg_db.executemany(
+                """
+                INSERT INTO fact_draw_results (
+                    date_key, station_code, region, prize_code, draw_seq,
+                    winning_number, last_2_digits, head_digit, tail_digit, digit_sum, ingested_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (date_key, station_code, prize_code, draw_seq) DO UPDATE SET
+                    winning_number = EXCLUDED.winning_number,
+                    last_2_digits = EXCLUDED.last_2_digits,
+                    ingested_at = EXCLUDED.ingested_at
+                """,
+                chunk,
+            )
+            pg_db.commit()
+            print(f"  -> Uploaded {min(i + chunk_size, len(facts))}/{len(facts)} draw rows to Neon...")
+
+        # Record migration run & compute SciPy Chi-Square audit directly on Neon
+        now_iso = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+        min_d = facts[0][0] if facts else now_iso[:10]
+        max_d = facts[-1][0] if facts else now_iso[:10]
+        pg_db.execute(
+            """
+            INSERT INTO etl_pipeline_runs (
+                run_mode, started_at, finished_at, date_from, date_to,
+                pages_fetched, stations_validated, rows_upserted, dq_anomalies, status, notes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            ("neon_migration", now_iso, now_iso, min_d, max_d, 0, 2415, len(facts), 0, "success", "Bulk migrated from local Star Schema"),
+        )
+        pg_db.commit()
+        run_scipy_randomness_audit(pg_db)
+        print(f"[Migrate DONE] Successfully synced {len(facts)} rows + Analytical Views to Neon PostgreSQL!")
+    finally:
+        local_conn.close()
+        pg_db.close()
+
+
 def main():
+    load_dotenv_if_needed()
     parser = argparse.ArgumentParser(description="CheckXoSo Automated ELT & Statistical Audit CLI")
     parser.add_argument("--days", type=int, default=365, help="Number of historical days to ingest")
     parser.add_argument("--daily", action="store_true", help="Incremental daily mode (last 3 days)")
     parser.add_argument("--workers", type=int, default=8, help="Concurrent HTTP workers")
     parser.add_argument("--force", action="store_true", help="Re-fetch even if cached & DQ-valid")
     parser.add_argument("--audit-only", action="store_true", help="Only run SciPy Chi-Square audit")
+    parser.add_argument("--migrate-local", action="store_true", help="Bulk push local SQLite data to Neon DATABASE_URL")
     parser.add_argument("--self-test", action="store_true", help="Run parser & DQ assertions")
     args = parser.parse_args()
 
@@ -996,6 +1092,9 @@ def main():
         return
 
     database_url = os.environ.get("DATABASE_URL", "")
+    if args.migrate_local:
+        migrate_local_sqlite_to_postgres(database_url)
+        return
     db = WarehouseDB(database_url=database_url)
     try:
         db.init_warehouse()

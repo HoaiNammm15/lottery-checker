@@ -13,6 +13,7 @@
     "etl:test": "python pipeline/etl.py --self-test",
     "etl:daily": "python pipeline/etl.py --daily",
     "etl:backfill": "python pipeline/etl.py --days 365",
+    "db:push-neon": "python pipeline/etl.py --migrate-local",
     "verify": "python pipeline/etl.py --self-test && node backend/verify_platform.js"
   },
   "devDependencies": {
